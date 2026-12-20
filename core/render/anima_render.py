@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 
@@ -31,9 +20,10 @@ from core.game import (
 )
 from core.iso_engine import ISO_W, ENTITY_BASE
 
-# In-anima PULSE title nudge (issue #22): constant beats an inline magic
-# number because the exact value is eyeball-tuned by the owner at zoom.
-PULSE_LABEL_NUDGE_PX = 60
+# Vertical drop (px) of the in-anima PULSE caption onto the heart's
+# visible top. The Pulse re-draws above the actor layer, so the exact
+# value is visual tuning done at the default zoom.
+PULSE_CAPTION_DROP_PX = 60
 from systems import itemgen
 from systems.items import EQUIP_SLOT_LABELS, ITEMS, format_equip_stat
 from ui import fonts, icons
@@ -290,14 +280,12 @@ class AnimaRenderMixin:
 
         label = 'PULSE'
         lw = fonts.measure(label, 14)
-        # Same heart art as the hub. The hub title was already dropped onto
-        # the visible top (label_dy); this one still sat several pixels high.
-        # PULSE_LABEL_NUDGE_PX is the owner-tunable eyeball correction (zoom
-        # clamp 0.2-0.8 means the exact px that straddles the art edge.
-        label_y = (sy + ts // 2
-                   - int(ENTITY_BASE * self.iso.scale * 0.3)
-                   + PULSE_LABEL_NUDGE_PX)
-        fonts.draw(label, cx - lw // 2, label_y, 14,
+        # hug the heart's visible top: the caption sits below the art
+        # edge by PULSE_CAPTION_DROP_PX (tuned by eye at default zoom)
+        caption_y = (sy + ts // 2
+                     - int(ENTITY_BASE * self.iso.scale * 0.3)
+                     + PULSE_CAPTION_DROP_PX)
+        fonts.draw(label, cx - lw // 2, caption_y, 14,
                    rl.Color(255, 210, 80, 200))
     def _draw_anima_junction(self, cw: int, ch: int):
         """Forward-path choice, hosted inside the Anima panel frame."""

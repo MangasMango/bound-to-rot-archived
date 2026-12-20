@@ -1,17 +1,6 @@
-  # Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """
 Bound To Rot - entry point.
@@ -65,6 +54,16 @@ def _draw_profiler(sections: list[tuple[str, float]], sw: int, sh: int):
 def main():
     global SHOW_PROFILER
 
+    # AI-debug workflow: ANY uncaught crash lands in the session evidence
+    # file (mp_debug writes to ~/.BTR/mplogs/ once an MP session starts)
+    import sys as _sys
+    def _crash_hook(etype, value, tb):
+        import traceback as _tb
+        import mp_debug
+        mp_debug.raw(''.join(_tb.format_exception(etype, value, tb)))
+        _sys.__excepthook__(etype, value, tb)
+    _sys.excepthook = _crash_hook
+
     # Window opens at the boot resolution and can be resized freely; the
     # game renders at the current window size (no fixed virtual canvas).
     rl.set_config_flags(rl.FLAG_WINDOW_RESIZABLE)
@@ -99,6 +98,10 @@ def main():
                 # and only re-raise if the crash repeats (audit P2-15).
                 import traceback
                 traceback.print_exc()
+                # AI-debug workflow: land the traceback in the session
+                # evidence file, not just the terminal
+                import mp_debug
+                mp_debug.raw(''.join(traceback.format_exc()))
                 if getattr(game, 'mp', None) is not None:
                     # _mp_teardown is the canonical exit route: saves via
                     # _mp_reset and drops back into a freshly built hub

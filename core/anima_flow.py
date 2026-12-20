@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 import pyray as rl
@@ -40,6 +29,14 @@ class AnimaFlowMixin:
             if saved is not None:
                 chart = (saved.get('anima') or {}).get('chart')
                 self._chart_resume = bool(saved.get('anima'))
+            if isinstance(chart, dict) and not chart.get('graph'):
+                # a snapshot saved mid-MP-teardown can carry a chart
+                # stripped of its graph (the wire graph only rides the
+                # world when the host had one) - treat as no resume and
+                # regenerate from the character seed instead of raising
+                # KeyError on the missing key
+                chart = None
+                self._chart_resume = False
             if chart is None:
                 import core.anima_gen as _dg
                 # Character-bound layout: the seed is derived from the character,
@@ -136,7 +133,12 @@ class AnimaFlowMixin:
                     self.zombies      = saved['zombies']
                     self.ground_items = saved['ground_items']
                     self._decor_items = saved['decor_items']
-                    self.px, self.py  = float(self._anima['pulse_x']), float(self._anima['pulse_y'])
+                    # spawn IN FRONT of the pulse (higher row = closer to
+                    # the camera): the pulse re-draws above the actor
+                    # layer, so standing on its tile buried the character
+                    # under the heart art (owner report 2026-12-18)
+                    self.px = float(self._anima['pulse_x'])
+                    self.py = float(self._anima['pulse_y']) + 2.2
                     if 'node' not in self._anima or 'enemy_ids' not in self._anima:
                         raise KeyError('old format')
                     if self._anima['state'] == 'dirs':
@@ -176,7 +178,9 @@ class AnimaFlowMixin:
                 data = _dg.init_anima_room(self.char.seed, depth)
                 self.map = data['grid']
                 node = data['node']
-                self.px, self.py = node['col'], node['row']
+                # same in-front-of-the-pulse offset as the resume path
+                self.px = node['col']
+                self.py = node['row'] + 2.2
                 self.ground_items = []
                 self.zombies      = []
                 self._decor_items = []
@@ -294,6 +298,13 @@ class AnimaFlowMixin:
 
             self.state = STATE_PLAYING
             self.audio.set_anima_music()   # continuous western playlist (restarts at track 1)
+
+            # the party descends TOGETHER: guest avatars teleport to the
+            # anima entry beside the host (they kept their hub position -
+            # the guest spawned half a tile from the host, and the big
+            # iso art hid the host completely under the guest)
+            if getattr(self, 'mp', None) is not None:
+                self._scatter_party(self.px, self.py)
 
         def _enemy_max_health(self, enemy_type, level, hp_mult: float = 1.0) -> int:
             """Level-1 enemies are a guaranteed one-shot (HP below the player's

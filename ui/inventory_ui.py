@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 from config import ASSETS
 """
@@ -1921,9 +1910,11 @@ class InventoryUI:
             self._draw_ghost_icon(GHOST_FLASK_ITEM, r)
         rl.draw_rectangle_lines_ex(r, 1, _c(120, 220, 140, 160) if not hov else C_SLOT_HV)
         kf = max(12, int(r.height * 0.30))
-        # mirror the CURRENT binding, same rule as the gem sockets (issue #14)
-        key_label = keybinds.key_name_compact(keybinds.key('flask'))
-        fonts.draw(key_label, int(r.x + r.width - fonts.measure(key_label, kf) - 3),
+        # show the binding the player actually uses for the flask slot
+        # (rebinds must be reflected, same as the gem sockets - issue #14)
+        flask_label = keybinds.key_name_compact(keybinds.key('flask'))
+        fonts.draw(flask_label,
+                   int(r.x + r.width - fonts.measure(flask_label, kf) - 3),
                    int(r.y + 2), kf, rl.Color(*GEM_KEY_GRAY))
 
     def _draw_kb_cursor_cell(self, source, sx, sy, cell, cols, rows):

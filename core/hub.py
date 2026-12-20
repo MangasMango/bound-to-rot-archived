@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 import pyray as rl
@@ -74,6 +63,24 @@ class HubMixin:
             # The hub settles into a light drizzle rather than a storm -
             # calm, reflective sanctuary look (render-only).
             self._sync_weather(strength=0.30, seed=0x4875)
+            # the party returns TOGETHER: guest avatars teleport back to
+            # the hub spawn beside the host (they kept their anima
+            # coordinates and guests stood in the void)
+            if getattr(self, 'mp', None) is not None:
+                self._scatter_party(self.px, self.py)
+
+        def _scatter_party(self, cx: float, cy: float):
+            """Host-only: place every guest avatar on a small ring around
+            (cx, cy) so party members never spawn stacked on one tile -
+            the big iso art used to hide the host under the guest."""
+            if getattr(self, 'mp', None) is None or self.mp.role != 'host':
+                return
+            avatars = list(self.mp.avatars.items())
+            for i, (pid, av) in enumerate(avatars):
+                ang = (2.0 * math.pi * i / max(1, len(avatars))) \
+                    if avatars else 0.0
+                av['x'] = cx + math.cos(ang) * 1.5
+                av['y'] = cy + math.sin(ang) * 1.5
 
         def _hub_trigger(self, obj):
             obj_type = obj['type']
@@ -337,25 +344,33 @@ class HubMixin:
             # Remote party members (issue #114): host-simulated avatars on
             # the host, interpolated host states on guests - same vessel
             # spritesheets, drawn as regular hub actors
-            if getattr(self, 'mp', None) is not None and self.mp.started:
+            if getattr(self, 'mp', None) is not None and self.mp.started \
+                    and not getattr(self.mp, 'local_dead', False):
                 if self.mp.role == 'host':
                     remotes = self.mp.session.player_states({
                         pid: (av['x'], av['y'], av['hp'], av['max_hp'],
-                              'S', 'idle', 0)
+                              av.get('facing', 'S'), av.get('anim', 'idle'), 0)
+                        # the avatar sim tracks facing/anim (audit P1-17) -
+                        # they were hardcoded 'S'/'idle' here too, so the
+                        # host never saw a guest walk in the hub
                         for pid, av in self.mp.avatars.items()})
                 else:
                     remotes = self.mp.remote_states()
                 for rs in remotes:
                     if rs.get('pid') == self.mp.local_pid or rs.get('dead'):
                         continue
+                    anim = rs.get('anim', 'idle')
                     sprs = self._player_sprites.get(rs.get('vessel', 'fighter'),
                                     self._player_sprites.get('fighter', {}))
                     actors.append({
                         'col': rs.get('x', 0.0), 'row': rs.get('y', 0.0),
-                        'sprite': sprs.get('default walk' if rs.get('anim') == 'run' else 'default idle'),
+                        # the hub draws the UNARMED (default) sheets
+                        'sprite': sprs.get('default walk'
+                                           if anim in ('run', 'walk')
+                                           else 'default idle'),
                         'direction': rs.get('facing', 'S'),
                         'time': self.anim_time,
-                        'idle': rs.get('anim', 'idle') != 'run',
+                        'idle': anim == 'idle',
                         'scale': 1, 'shadow': True, 'big_art': True,
                     })
             # Blacksmith anvil - inert waypoint (the vendor's shop died

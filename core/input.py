@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Input dispatch for :class:`core.game.Game`."""
 
@@ -28,18 +17,18 @@ from core.game import *
 # States where Enter opens the chat when it is closed. PAUSED is excluded on
 # purpose: its Enter is the menu-confirm key, and menus keep their own
 # semantics regardless (open question #1 of .ai/CHAT_CONSOLE_PLAN.md).
-def _action_key(action_id):
-    """Key to sample for a rebindable action (issue #21 + #14).
+def _sample_key(action_id):
+    """Physical key to sample for a rebindable action (issues #21, #14).
 
-    An untouched default follows the letter it names on the active OS
-    layout, so Q/W/E/R/T work on AZERTY, Dvorak or Colemak without the
-    player switching to English. Once the player rebinds an action, the
-    stored key is used exactly as chosen - it is a physical key they picked,
-    and re-mapping it by layout would silently move their binding.
+    A stock binding is TRANSLATED to the active OS layout: the player on
+    an AZERTY board presses their A (which prints q) for the Q skill.
+    A player CHosen rebind is never translated - it is a physical key
+    they picked deliberately, and re-mapping it by layout would silently
+    move it under their fingers.
     """
     bound = keybinds.key(action_id)
     if bound == keybinds.DEFAULTS.get(action_id):
-        return inp.layout_key(bound)
+        return inp.letter_key(bound)
     return bound
 
 
@@ -273,9 +262,9 @@ class InputMixin:
                 # T is the flask - see systems/flasks.py. Both are blocked
                 # while the Anima panel is open (modal decision UI).
                 for slot_id, action_id in keybinds.GEM_SLOT_ACTIONS.items():
-                    if inp.key_pressed(self, _action_key(action_id)):
+                    if inp.key_pressed(self, _sample_key(action_id)):
                         self._use_gem_ability(slot_id)
-            if not _mp_guest_live and inp.key_pressed(self, _action_key('flask')) \
+            if not _mp_guest_live and inp.key_pressed(self, _sample_key('flask')) \
                     and not self.inv.open \
                     and not self._anima_chart_is_open():
                 self._use_flask()
@@ -283,7 +272,7 @@ class InputMixin:
             # GEM SLOT IS GONE - R is a pure reload key, no socket consult.
             # Own per-consumer edge ('game.reload'); the HUD R slot flashes
             # so the keypress reads on the belt.
-            if inp.key_pressed('game.reload', _action_key('reload')) \
+            if inp.key_pressed('game.reload', _sample_key('reload')) \
                     and not self._anima_chart_is_open() \
                     and not _typing_search and not _mp_guest_live:
                 if 0 < self._ammo < self._ammo_max and self._reload_t <= 0:

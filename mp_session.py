@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Multiplayer SESSION controller (milestone 1 - relay co-op,
 .ai/MULTIPLAYER_RELAY_COOP_M1_PLAN.md Phase D).
@@ -52,6 +41,13 @@ JOIN_TIMEOUT_S = 20.0       # a room that never confirms is an error
 PROTOCOL_VERSION = 2
 CHAT_CAP = 64
 MAX_PARTY = 8
+DELTA_EVERY_TICKS = 3      # broadcast cadence: every Nth sim tick (~20Hz at
+                           # 60fps). The brief accumulator dedupes changes, so
+                           # a throttled delta still carries everything since
+                           # the last broadcast - the full-rate stream (60
+                           # moving enemies x 60fps ~ 900KB/s) saturated slow
+                           # links and TCP backpressure stalled delivery for
+                           # seconds at a time
 
 # The room-code alphabet (net_client.make_room_code): A-Z minus I/O.
 _ROOM_CODE_CHARS = frozenset(
@@ -109,6 +105,11 @@ class MpSession:
             self._pid_owner = {}     # pid -> relay member index (spoof guard)
             self._owner_pid = {}     # relay member index -> pid
             self._prev_ground_sig = None
+            # continuous movement slots: pid -> normalized (dx, dy). Move
+            # intents arrive at ~20Hz but the sim ticks at frame rate -
+            # advancing the avatar ONCE per intent made guests move at a
+            # third speed; the slot replays the last direction every tick
+            self._move_dir = {}
             # poll_lobby is shared with the guest and guards on _join_t
             # (join timeout, P2-7) - a host without it raised on every
             # lobby tick and the crash handler tore the session down
@@ -125,6 +126,7 @@ class MpSession:
             self._hello_ack = False      # host confirmed our identity
             self._join_t = None          # for the join timeout (P2-7)
             self._pick_sent = set()      # uids queued for pickup
+            self._move_live = False      # a move intent is on the wire/w-slot
         self.chat_out = []           # chat lines for the console
         self.peer_count = 0          # connected room peers (lobby display)
         self.ping_ms = 0.0
@@ -259,7 +261,8 @@ class MpSession:
 
         # guests' avatars follow their intents
         self._dt_hint = max(0.001, _num(capture.get('dt'), 0.033))
-        for av in self.avatars.values():
+        cap = self._last_capture or {}
+        for pid, av in self.avatars.items():
             # attack cooldowns decay in TIME, not per intent - they never
             # ticked at all, so each guest could fire exactly once per
             # session (audit P0-21)
@@ -276,6 +279,32 @@ class MpSession:
                 av['anim'] = 'idle'
         for pid, intent in self.session.drain_intents():
             self._apply_intent(pid, intent, capture, events)
+        # continuous movement: replay the armed slot EVERY tick so a
+        # guest's avatar moves at GUEST_MOVE_SPEED regardless of how
+        # often their move intents arrive over the wire (a 20Hz intent
+        # stream one-stepped the avatar at a third speed)
+        cap = self._last_capture or {}
+        for pid, av in self.avatars.items():
+            move_dir = self._move_dir.get(pid)
+            if move_dir is None:
+                continue
+            rec = self.session.players.get(pid)
+            if rec is not None and rec.get('dead'):
+                self._move_dir.pop(pid, None)   # death stops movement
+                continue
+            grid = cap.get('map')
+            nx = av['x'] + move_dir[0] * GUEST_MOVE_SPEED * self._dt_hint
+            ny = av['y'] + move_dir[1] * GUEST_MOVE_SPEED * self._dt_hint
+            from core.iso_engine import is_walkable
+            col, row = int(nx), int(ny)
+            if grid is not None and 0 <= col < len(grid) \
+                    and 0 <= row < len(grid[0]) \
+                    and is_walkable(grid, col, row):
+                av['x'], av['y'] = nx, ny
+                av['facing'] = _compass(move_dir[0], move_dir[1])
+                av['move_anim'] = 0.15
+            else:
+                self._move_dir.pop(pid, None)   # blocked: stop
         # shared-world changes (the party entered the anima / a new node):
         # the map grid changed, so every guest needs a fresh full_sync
         cap = self._last_capture or {}
@@ -308,13 +337,22 @@ class MpSession:
                 events.append({'t': 'event', 'kind': 'death', 'pid': pid})
 
         players = self.session.player_states(capture.get('positions', {}))
+        self._tick += 1
         if not self.started:
             return events
+        # throttled broadcast (see DELTA_EVERY_TICKS). Events and loot
+        # changes flush IMMEDIATELY (rare + latency-sensitive); only the
+        # per-frame bulk (enemy/player/fx state) waits for the cadence
+        self._ticks_since_delta = getattr(self, '_ticks_since_delta', 0) + 1
+        if self._ticks_since_delta < DELTA_EVERY_TICKS \
+                and not events and ground_out is None:
+            return events
+        self._ticks_since_delta = 0
         self.net.send(delta_payload(
             self._prev_briefs, capture.get('zombies', []), players,
-            events, tick=self._tick + 1, ground_items=ground_out,
-            scene=cap.get('scene'), anima=cap.get('anima')))
-        self._tick += 1
+            events, tick=self._tick, ground_items=ground_out,
+            scene=cap.get('scene'), anima=cap.get('anima'),
+            fx=cap.get('fx')))
         return events
 
     def _drain_kill_events(self, capture):
@@ -443,7 +481,8 @@ class MpSession:
             enemies=cap.get('zombies', []),
             scene=cap.get('scene', 'hub'),
             anima=cap.get('anima'),
-            decor=cap.get('decor', []))
+            decor=cap.get('decor', []),
+            fx=cap.get('fx'))
         self.net.send(payload)
 
     def capture(self, capture: dict):
@@ -506,22 +545,17 @@ class MpSession:
             return
         t = intent.get('t')
         av = self.avatars.get(pid)
-        grid = capture.get('map')
         if t == 'move' and av is not None:
+            # arm/clear the CONTINUOUS movement slot; the per-tick avatar
+            # loop below does the actual stepping
             dx = _num(intent.get('dx'))
             dy = _num(intent.get('dy'))
-            dlen = math.hypot(dx, dy)
-            if dlen > 0.001 and grid is not None:
-                from core.iso_engine import is_walkable
-                nx = av['x'] + dx / dlen * GUEST_MOVE_SPEED * self._dt_hint
-                ny = av['y'] + dy / dlen * GUEST_MOVE_SPEED * self._dt_hint
-                col, row = int(nx), int(ny)
-                if 0 <= col < len(grid) and 0 <= row < len(grid[0]) \
-                        and is_walkable(grid, col, row):
-                    av['x'], av['y'] = nx, ny
-                    av['facing'] = _compass(dx, dy)
-                    av['anim'] = 'run'
-                    av['move_anim'] = 0.15
+            if dx == 0.0 and dy == 0.0:
+                self._move_dir.pop(pid, None)   # explicit stop
+            else:
+                dlen = math.hypot(dx, dy)
+                if dlen > 0.001:
+                    self._move_dir[pid] = (dx / dlen, dy / dlen)
         elif t == 'attack' and av is not None:
             self._avatar_attack(pid, av, intent, capture, events)
         elif t == 'pick':
@@ -639,7 +673,11 @@ class MpSession:
                 # broadcasts to the whole room): apply into a stub world
                 # instead of crashing the client on join (audit P0-20)
                 out.extend(apply_delta(self.world or {}, msg))
-                self.remote.feed(msg.get('players', []))
+                # a DEAD guest waits in the hub: it must keep draining the
+                # transport but NOT feed the renderer, or it watched the
+                # host's anima movement as hub ghosts while dead
+                if not self.local_dead:
+                    self.remote.feed(msg.get('players', []))
             elif t == 'event':
                 # top-level events (host_left, death, rejoin): the guest
                 # used to drop these on the floor (audit P0-8)
@@ -686,7 +724,21 @@ class MpSession:
         self._send_timer -= dt
         if self._send_timer <= 0:
             self._send_timer = 0.05
-            for intent in self.take_local_intents():
+            intents = self.take_local_intents()
+            # the host replays the last move intent every tick (a 20Hz
+            # intent stream one-stepped the avatar at a third speed) - an
+            # explicit stop intent is what ends the continuous slot
+            if self._move_live:
+                moving = any(i.get('t') == 'move'
+                             and (_num(i.get('dx')) or _num(i.get('dy')))
+                             for i in intents)
+                if not moving:
+                    intents.append({'t': 'move', 'dx': 0.0, 'dy': 0.0})
+                    self._move_live = False
+            for intent in intents:
+                if intent.get('t') == 'move' \
+                        and (_num(intent.get('dx')) or _num(intent.get('dy'))):
+                    self._move_live = True
                 self.net.send({'pid': self.local_pid, **intent})
         # ping probe every 2s (polish: the HUD shows the RTT)
         self._ping_timer -= dt

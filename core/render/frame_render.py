@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 
@@ -73,7 +62,11 @@ class FrameRenderMixin:
         bookkeeping, guests read interpolated host snapshots."""
         if self.mp.role == 'host':
             return self.mp.session.player_states({
-                pid: (av['x'], av['y'], av['hp'], av['max_hp'], 'S', 'idle', 0)
+                pid: (av['x'], av['y'], av['hp'], av['max_hp'],
+                      av.get('facing', 'S'), av.get('anim', 'idle'), 0)
+                # the avatar sim tracks facing/anim (audit P1-17) - they
+                # used to be hardcoded here, so the host never saw a
+                # guest walk or attack
                 for pid, av in self.mp.avatars.items()})
         return self.mp.remote_states()
 

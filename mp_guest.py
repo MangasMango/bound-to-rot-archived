@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Multiplayer GUEST layer (milestone 1 - relay co-op,
 .ai/MULTIPLAYER_RELAY_COOP_M1_PLAN.md Phase C).
@@ -36,6 +25,14 @@ import time
 
 RENDER_DELAY = 0.10      # seconds behind the host (standard snapshot interp)
 MAX_DEAD_SEEN = 512      # death-tombstone cap (long runs must not grow)
+
+
+def _num(value, default=0.0) -> float:
+    """Coerce a wire number; malformed peer bytes become the default."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return float(default)
 
 
 def rle_decode_map(wire) -> list:
@@ -86,6 +83,7 @@ def apply_full_sync(payload) -> dict:
         'scene': str(payload.get('scene', 'hub') or 'hub'),
         'anima': payload.get('anima'),
         'decor': list(payload.get('decor') or []),
+        'fx': payload.get('fx') if isinstance(payload.get('fx'), dict) else None,
     }
 
 
@@ -143,6 +141,16 @@ def apply_delta(world: dict, delta) -> list:
         seen_dead.pop(next(iter(seen_dead)))
     world['players'] = list(delta.get('players') or world.get('players', []))
     world['depth'] = int(delta.get('depth', world.get('depth', 1)))
+    # host combat FX: mirrors the host's live tracers/impacts/muzzle and
+    # carries the shot counter for the guest's shot SFX
+    fx = delta.get('fx')
+    if isinstance(fx, dict) and fx:
+        prev_seq = world.get('_shot_seq_seen', 0)
+        seq = _num(fx.get('shot_seq'), 0)
+        if seq > prev_seq:
+            world['_shot_seq_seen'] = seq
+            events.append({'kind': 'shot_fired'})
+        world['fx'] = fx
     if 'ground_items' in delta and delta.get('ground_items') is not None:
         world['ground_items'] = list(delta['ground_items'])
     if 'scene' in delta and delta.get('scene') is not None:

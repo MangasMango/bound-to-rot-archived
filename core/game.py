@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """
 Bound To Rot - main game state.
@@ -721,6 +710,8 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
         self._bullets         = []  # flying shots: {'x','y','tx','ty','target',
                                     # 'result','timer'} - damage delivers on
                                     # arrival (bullet travel time)
+        self._shot_seq        = 0   # monotonic fired-shot count - the MP
+                                    # guests tick their shot SFX against it
         self._pending_shot    = None  # {'target','effects','swing_start'} - fires
                                       # on SHOT_FIRE_FRAME of the attack anim
         # Procedural VFX: 1x1 white quad drawn through the vfx_* shaders
@@ -2565,6 +2556,8 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
                 for comp in breakdown.values():
                     comp['base'] *= scale
                     comp['flat'] *= scale
+        # getattr-default keeps minimal test stubs (no __init__) firing
+        self._shot_seq = getattr(self, '_shot_seq', 0) + 1
         self._bullets.append({
             'sx': sx, 'sy': sy,           # muzzle (world pos)
             'x': sx,  'y': sy,            # current flight position
@@ -3173,6 +3166,22 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
                 'dt': dt,
                 'scene': scene,
                 'anima': anima,
+                # combat FX the guest renders + hears: live bullet tracers,
+                # impact bursts, muzzle flashes and a shot counter for the
+                # shot SFX (render-only keys - no target refs cross the wire)
+                'fx': {
+                    'shots': [{'sx': b['sx'], 'sy': b['sy'],
+                               'x': b['x'], 'y': b['y']}
+                              for b in self._bullets],
+                    'hit_fx': [{'x': e['x'], 'y': e['y'],
+                                'timer': e['timer'],
+                                'pack': e.get('pack', 0)}
+                               for e in self._hit_effects],
+                    'muzzle_fx': [{'x': e['x'], 'y': e['y'],
+                                   'timer': e['timer']}
+                                  for e in self._flash_effects],
+                    'shot_seq': getattr(self, '_shot_seq', 0),
+                },
                 # guests only need torch anchors (ambient particles) - the
                 # full decor dicts stay host-side
                 'decor': [{'type': d.get('type'), 'x': d.get('x'),
@@ -3191,6 +3200,24 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
         mp = self.mp
         if mp is None:
             return
+        # world snapshot ~1/s: lets a log pair be compared post-mortem
+        # (desync shows up as diverging enemy counts/positions)
+        self._mp_snapshot_t = getattr(self, '_mp_snapshot_t', 0.0) + dt
+        if self._mp_snapshot_t >= 1.0:
+            self._mp_snapshot_t = 0.0
+            try:
+                mp_debug.log('snapshot', mp.role,
+                             game=self.state, menu=self.menu_sys.state,
+                             me=(round(self.px, 1), round(self.py, 1),
+                                 round(self.stats.get('health', 0), 1)),
+                             enemies=len(self.zombies),
+                             anima=self._anima is not None,
+                             ping=round(mp.ping_ms),
+                             world_enemies=len(
+                                 ((getattr(mp, 'world', None) or {})
+                                  .get('enemies') or {})))
+            except Exception:
+                pass
         mp_debug.log('tick', mp.role,
                      connected=int(bool(mp.net.connected)),
                      lobby_ready=int(bool(mp.lobby_ready)),
@@ -3219,10 +3246,10 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
             for ev in mp.guest_tick(dt):
                 mp_debug.log('wire', ev.get('t', ev.get('kind', 'event')))
                 self._mp_guest_event(ev)
-            while mp.chat_out:
-                name, msg = mp.chat_out.pop(0)
-                self._chat_log.append((f'<{name}> {msg}', '', rl.get_time()))
-                self._trim_chat_log()
+                # top-level events that act on the SESSION (they used to be
+                # indented into the chat_out drain below and read `ev`
+                # outside its loop - an UnboundLocalError crash the moment
+                # the local player typed chat with no other events flowing)
                 kind = ev.get('kind')
                 if kind == 'host_left':
                     self._mp_teardown('the host left the party')
@@ -3237,10 +3264,12 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
                         and not mp.local_dead:
                     self._mp_guest_death()
                     return
-                if kind == 'peer_left':
-                    self._log_combat(
-                        f"{self._mp_name_of(ev.get('pid'))} left the party",
-                        'info')
+            while mp.chat_out:
+                name, msg = mp.chat_out.pop(0)
+                self._chat_log.append((f'<{name}> {msg}', '', rl.get_time()))
+                self._trim_chat_log()
+            # 'peer_left' is informational only (handled inside
+            # guest_tick's surfaced events -> _mp_guest_event)
 
     def _mp_name_of(self, pid) -> str:
         """A party member's display name, '' when unknown."""
@@ -3316,6 +3345,10 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
                                            crit=ev.get('fx') == 'crit')
         elif kind == 'enemy_dead':
             self.audio.enemy_dead()
+        elif kind == 'shot_fired':
+            # the HOST fired: the tracer/muzzle ride the fx mirror - this
+            # event only carries the gunshot audio
+            self.audio.revolver_shot()
         elif kind == 'pickup':
             self._mp_guest_pickup(ev)
         elif ev.get('t') == 'chat':
@@ -3423,6 +3456,13 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
         guest appears in the host lobby immediately, before any character
         is picked. The launch later attaches identity via the hello."""
         import mp_debug
+        if mp_debug.file_path() is None:
+            mp_debug.start_file('guest')   # AI-debug workflow: evidence file
+            # (minimal test stubs may not carry the combat log)
+            if hasattr(self, '_log_combat'):
+                self._log_combat(
+                    f'Multiplayer: session log -> {mp_debug.file_path()}',
+                    'info')
         mp_debug.log('mp', 'join_net', code_len=len(code))
         from mp_session import MpSession
         from net_client import NetClient, relay_url_cached
@@ -3443,6 +3483,14 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
         Host: creates the room and shows the lobby code. Guest: the room
         was already joined at code entry - only the identity is updated."""
         import mp_debug
+        # AI-debug workflow: session evidence file (once per session -
+        # re-launches adopt the running session and keep its file)
+        if mp_debug.file_path() is None:
+            mp_debug.start_file(role)
+            if hasattr(self, '_log_combat'):
+                self._log_combat(
+                    f'Multiplayer: session log -> {mp_debug.file_path()}',
+                    'info')
         mp_debug.log('mp', 'begin_session', role=role,
                      had_session=self.mp is not None)
         from mp_session import MpSession
@@ -3630,6 +3678,17 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
         wis = world.get('ground_items')
         if wis is not None and wis != self.ground_items:
             self.ground_items = [gi for gi in wis if isinstance(gi, dict)]
+        # combat FX: the host's live tracers/impacts/muzzle flashes are
+        # mirrored into the render lists the scene already draws (the
+        # timers arrive host-advanced - the guest never advances them)
+        fx = world.get('fx')
+        if isinstance(fx, dict):
+            self._bullets = [b for b in (fx.get('shots') or [])
+                             if isinstance(b, dict)]
+            self._hit_effects = [e for e in (fx.get('hit_fx') or [])
+                                 if isinstance(e, dict)]
+            self._flash_effects = [e for e in (fx.get('muzzle_fx') or [])
+                                   if isinstance(e, dict)]
         if self.state != STATE_PLAYING:
             self._enter_anima_view_from_party()
 
@@ -3835,6 +3894,9 @@ class Game(InputMixin, HubMixin, AnimaFlowMixin, HubRenderMixin, HudRenderMixin,
         (back-out, cancel, main menu, quit, teardown) calls this - the old
         per-path partial cleanups leaked sockets and hijacked later solo
         plays (audit P0-16/P0-17/P2-6)."""
+        import mp_debug
+        mp_debug.log('teardown', reason)
+        mp_debug.stop_file()
         mp = self.mp
         if mp is not None:
             try:

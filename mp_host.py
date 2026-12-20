@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Multiplayer HOST simulation layer (milestone 1 - relay co-op,
 .ai/MULTIPLAYER_RELAY_COOP_M1_PLAN.md Phase B).
@@ -180,7 +169,7 @@ def _enemy_changed(prev: dict, now: dict) -> bool:
 
 def delta_payload(prev_briefs: dict, enemies: list, players: list,
                   events: list, tick: int, ground_items=None,
-                  scene=None, anima=None) -> dict:
+                  scene=None, anima=None, fx=None) -> dict:
     """Build one 30Hz delta: enemies that moved/took damage/died, the
     player states, and the tick's events (kills, drops, pickups, chat).
     Dead enemies are broadcast as hp 0 + state dead, then stop being sent
@@ -224,6 +213,8 @@ def delta_payload(prev_briefs: dict, enemies: list, players: list,
         'players': players,
         'events': list(events),
     }
+    if fx is not None:
+        out['fx'] = fx     # host combat FX (tracers, impacts, muzzle, shot sfx)
     if ground_items is not None:
         out['ground_items'] = ground_items
     if scene is not None:
@@ -259,7 +250,7 @@ def rle_encode_map(grid) -> list:
 
 def full_sync_payload(map_seed, depth, chart_graph, players,
                       ground_items, map_grid=None, enemies=None,
-                      scene=None, anima=None, decor=None) -> dict:
+                      scene=None, anima=None, decor=None, fx=None) -> dict:
     """Everything a joining guest needs: the map grid itself (RLE-packed -
     the 200×200 grid crossed the 64KB wire cap raw), the anima chart
     graph (COMPACTED - the full graph with layout bookkeeping crossed the
@@ -292,6 +283,7 @@ def full_sync_payload(map_seed, depth, chart_graph, players,
         'scene': scene or 'hub',
         'anima': anima,
         'decor': list(decor or []),
+        'fx': fx,
     }
 
 
