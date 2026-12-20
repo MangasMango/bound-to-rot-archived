@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 
@@ -36,7 +25,8 @@ from ui import fonts
 
 # The chat panel lives in the living states only - menus/loading/dead
 # screens have no chat remnants, the editor has no chat at all.
-_CHAT_DRAW_STATES = (STATE_PLAYING, STATE_HUB, STATE_PAUSED)
+_CHAT_DRAW_STATES = (STATE_PLAYING, STATE_HUB, STATE_PAUSED,
+                     STATE_MENU)   # MP lobby screens (issue #114)
 
 OUTLINE_COLOR_IDLE = rl.Color(0, 0, 0, 255)
 OUTLINE_COLOR_HIT = rl.Color(190, 20, 20, 255)
@@ -67,6 +57,19 @@ def _outline_color(hit_flash: float):
 
 
 class FrameRenderMixin:
+    def _mp_remote_states(self):
+        """The other party members' render states: host reads its session
+        bookkeeping, guests read interpolated host snapshots."""
+        if self.mp.role == 'host':
+            return self.mp.session.player_states({
+                pid: (av['x'], av['y'], av['hp'], av['max_hp'],
+                      av.get('facing', 'S'), av.get('anim', 'idle'), 0)
+                # the avatar sim tracks facing/anim (audit P1-17) - they
+                # used to be hardcoded here, so the host never saw a
+                # guest walk or attack
+                for pid, av in self.mp.avatars.items()})
+        return self.mp.remote_states()
+
     def draw(self):
         self._draw_frame()
     def _draw_frame(self):
@@ -216,6 +219,35 @@ class FrameRenderMixin:
             'actor':     True,
             'big_art':   True,      # legacy character canvas keeps ENTITY_BASE size
         })
+
+        # ── remote party members (issue #114): host-simulated avatars on
+        # the host, interpolated host states on guests - same entity shape
+        # as the local player, drawn from the same vessel spritesheets ──
+        if self.mp is not None:
+            for rs in self._mp_remote_states():
+                if rs.get('pid') == self.mp.local_pid or rs.get('dead'):
+                    continue
+                sprs = self._player_sprites.get(rs.get('vessel', 'fighter'),
+                                self._player_sprites.get('fighter', {}))
+                anim = rs.get('anim', 'idle')
+                spr = sprs.get('walk' if anim == 'run' else
+                               (sprs.get(anim) or sprs.get('idle')))
+                entities.append({
+                    'col':       rs.get('x', 0.0),
+                    'row':       rs.get('y', 0.0),
+                    'sprite':    spr,
+                    'direction': rs.get('facing', 'S'),
+                    'time':      self.anim_time,
+                    'idle':      anim == 'idle',
+                    'scale':     1,
+                    'tint':      _dim(rl.WHITE),
+                    'shadow':    True,
+                    'hl_scale':  1,
+                    'mm_col':    rl.Color(120, 200, 255, 255),
+                    'actor':     True,
+                    'big_art':   True,
+                    'name_tag':  rs.get('name', '?'),
+                })
 
         # ── pulse (anima crawler) ─────────────────────────────────────
         if self._anima is not None and self._pulse_tex is not None:

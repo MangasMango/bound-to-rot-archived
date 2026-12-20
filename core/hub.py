@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 import pyray as rl
@@ -30,6 +19,8 @@ from core.game import (
 class HubMixin:
         def _enter_hub(self):
             self.state  = STATE_HUB
+            self._anima = None   # a stale anima must not survive the hub
+            self.raid_running = False
             self.map    = self._build_hub_map()
             self.zombies       = []
             self.ground_items  = []
@@ -72,6 +63,24 @@ class HubMixin:
             # The hub settles into a light drizzle rather than a storm -
             # calm, reflective sanctuary look (render-only).
             self._sync_weather(strength=0.30, seed=0x4875)
+            # the party returns TOGETHER: guest avatars teleport back to
+            # the hub spawn beside the host (they kept their anima
+            # coordinates and guests stood in the void)
+            if getattr(self, 'mp', None) is not None:
+                self._scatter_party(self.px, self.py)
+
+        def _scatter_party(self, cx: float, cy: float):
+            """Host-only: place every guest avatar on a small ring around
+            (cx, cy) so party members never spawn stacked on one tile -
+            the big iso art used to hide the host under the guest."""
+            if getattr(self, 'mp', None) is None or self.mp.role != 'host':
+                return
+            avatars = list(self.mp.avatars.items())
+            for i, (pid, av) in enumerate(avatars):
+                ang = (2.0 * math.pi * i / max(1, len(avatars))) \
+                    if avatars else 0.0
+                av['x'] = cx + math.cos(ang) * 1.5
+                av['y'] = cy + math.sin(ang) * 1.5
 
         def _hub_trigger(self, obj):
             obj_type = obj['type']
@@ -224,8 +233,39 @@ class HubMixin:
                         self._hub_pending_interact = obj
                         break
 
-            # walk
-            if self.dest_col is not None:
+            # walk - MP guests (issue #114) route movement through
+            # intents: the HOST walks their avatar on the shared hub and
+            # the guest snaps to it from the world deltas. No local walk.
+            if getattr(self, 'mp', None) is not None \
+                    and self.mp.role == 'guest' and self.mp.started:
+                dx = dy = 0.0
+                if self.dest_col is not None:
+                    ddx, ddy = self.dest_col - self.px, self.dest_row - self.py
+                    dist = math.hypot(ddx, ddy)
+                    if dist > 0.3:
+                        dx, dy = ddx / dist, ddy / dist
+                    else:
+                        self.dest_col = self.dest_row = None
+                self.mp.set_local_intent(
+                    None if dx == 0.0 and dy == 0.0 else
+                    {'t': 'move', 'dx': dx, 'dy': dy})
+                self.player_state = 'walk' if (dx or dy) else 'idle'
+                # the HOST owns our position: snap to the party payload or
+                # the guest stood frozen on its own screen forever (P0-3)
+                self._mp_apply_world()
+                # walk-over loot: claim drops we touch (P0-14); prune
+                # claims for drops that vanished (someone else won them)
+                hub_loot = (self.mp.world or {}).get('ground_items', [])
+                self.mp.prune_picks({gi.get('uid') for gi in hub_loot
+                                     if isinstance(gi, dict)})
+                for gi in hub_loot:
+                    if not isinstance(gi, dict):
+                        continue
+                    uid = gi.get('uid')
+                    if uid and math.hypot(gi.get('x', 0.0) - self.px,
+                                          gi.get('y', 0.0) - self.py) < 0.65:
+                        self.mp.queue_pick(uid)
+            elif self.dest_col is not None:
                 self._walk_toward(self.dest_col, self.dest_row, dt, 1.0)
             else:
                 self.player_state = 'idle'
@@ -250,6 +290,12 @@ class HubMixin:
         def _update_hub_darkness(self, dt):
             """Same ramp + DPS as the anima, anchored to the hub's torch lights."""
             if self._god_mode:
+                self._hub_dark_timer = 0.0
+                return
+            if getattr(self, 'mp', None) is not None \
+                    and self.mp.role == 'guest' and self.mp.started:
+                # the host's HP is authoritative: local darkness damage
+                # would kill a guest the host never saw (audit P1-15)
                 self._hub_dark_timer = 0.0
                 return
             lights = self._hub_lights
@@ -295,6 +341,38 @@ class HubMixin:
                 'big_art': True,      # legacy character canvas keeps ENTITY_BASE size
             }
             actors = []
+            # Remote party members (issue #114): host-simulated avatars on
+            # the host, interpolated host states on guests - same vessel
+            # spritesheets, drawn as regular hub actors
+            if getattr(self, 'mp', None) is not None and self.mp.started \
+                    and not getattr(self.mp, 'local_dead', False):
+                if self.mp.role == 'host':
+                    remotes = self.mp.session.player_states({
+                        pid: (av['x'], av['y'], av['hp'], av['max_hp'],
+                              av.get('facing', 'S'), av.get('anim', 'idle'), 0)
+                        # the avatar sim tracks facing/anim (audit P1-17) -
+                        # they were hardcoded 'S'/'idle' here too, so the
+                        # host never saw a guest walk in the hub
+                        for pid, av in self.mp.avatars.items()})
+                else:
+                    remotes = self.mp.remote_states()
+                for rs in remotes:
+                    if rs.get('pid') == self.mp.local_pid or rs.get('dead'):
+                        continue
+                    anim = rs.get('anim', 'idle')
+                    sprs = self._player_sprites.get(rs.get('vessel', 'fighter'),
+                                    self._player_sprites.get('fighter', {}))
+                    actors.append({
+                        'col': rs.get('x', 0.0), 'row': rs.get('y', 0.0),
+                        # the hub draws the UNARMED (default) sheets
+                        'sprite': sprs.get('default walk'
+                                           if anim in ('run', 'walk')
+                                           else 'default idle'),
+                        'direction': rs.get('facing', 'S'),
+                        'time': self.anim_time,
+                        'idle': anim == 'idle',
+                        'scale': 1, 'shadow': True, 'big_art': True,
+                    })
             # Blacksmith anvil - inert waypoint (the vendor's shop died
             # with the gold economy); atlas prop art, tile-riding size
             if self._anvil_spr:

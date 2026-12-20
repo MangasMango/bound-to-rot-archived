@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 import math
 
@@ -76,6 +65,55 @@ ABILITY_UI_ICONS = {
 
 
 class HudRenderMixin:
+    def _party_states(self) -> list:
+        """Remote party members' render states (host bookkeeping or the
+        guest's interpolated snapshots)."""
+        mp = self.mp
+        if mp.role == 'host':
+            # REAL avatar hp/position - an empty positions dict made
+            # player_states fall back to its (0, 0, 100, 100) defaults,
+            # so every teammate's hp bar sat pinned at full forever
+            return [s for s in mp.session.player_states({
+                        pid: (av['x'], av['y'], av['hp'], av['max_hp'],
+                              av.get('facing', 'S'), av.get('anim', 'idle'), 0)
+                        for pid, av in mp.avatars.items()})
+                    if s.get('pid') != mp.local_pid]
+        return [s for s in mp.remote_states()
+                if s.get('pid') != mp.local_pid]
+
+    def _draw_party_panel(self, cw: int, ch: int, scale_font, scale_px,
+                          x: int, y: int) -> int:
+        """One compact frame per party member: name, level, hp bar, dead
+        tag. Drawn in the TOP-LEFT column, right under our own icon,
+        name and level plate (owner request 2026-12-17). Returns the y
+        just below the panel so following HUD blocks can stack under it."""
+        states = self._party_states()
+        if not states:
+            return y
+        w = scale_px(190)
+        row_h = scale_px(30)
+        for rs in states[:7]:
+            name = str(rs.get('name', '?'))[:12]
+            level = int(rs.get('level', 1) or 1)
+            hp = max(0.0, float(rs.get('hp', 0) or 0))
+            max_hp = max(1.0, float(rs.get('max_hp', 1) or 1))
+            dead = bool(rs.get('dead'))
+            rl.draw_rectangle(x, y, w, row_h, rl.Color(0, 0, 0, 120))
+            label = f'{name} ({level})' + ('  DEAD' if dead else '')
+            fonts.draw(label, x + scale_px(4), y + scale_px(2),
+                       scale_font(16),
+                       rl.Color(255, 90, 90, 255) if dead else rl.WHITE)
+            # hp bar strip
+            bar_y = y + row_h - scale_px(7)
+            rl.draw_rectangle(x + scale_px(4), bar_y, w - scale_px(8),
+                              scale_px(4), rl.Color(60, 20, 20, 200))
+            frac = max(0.0, min(1.0, hp / max_hp))
+            rl.draw_rectangle(x + scale_px(4), bar_y,
+                              int((w - scale_px(8)) * frac), scale_px(4),
+                              rl.Color(220, 70, 70, 255))
+            y += row_h + scale_px(4)
+        return y
+
     def _draw_hud_flash(self, key: str, cx: float, top_y: float, w: float):
         """active_action.png strip centred above a HUD action slot while its
         flash timer runs."""
@@ -667,6 +705,19 @@ class HudRenderMixin:
         # ── enemy hover / combat info (top center) ────────────────────
         self._draw_enemy_hover_info(cw, ch, scale_font, scale_px, PAD, ui)
 
+        # MP ping (issue #114): BOTTOM-RIGHT corner readout when a session
+        # is live (owner request 2026-12-17)
+        if getattr(self, 'mp', None) is not None and self.mp.started:
+            pfs = scale_font(13)
+            ping = f'PING {self.mp.ping_ms:.0f}ms'
+            pw = fonts.measure(ping, pfs) + scale_px(8)
+            ph = pfs + scale_px(4)
+            px_ = cw - PAD - pw
+            py_ = ch - PAD - ph
+            rl.draw_rectangle(px_, py_, pw, ph, rl.Color(0, 0, 0, 140))
+            fonts.draw(ping, px_ + scale_px(4), py_ + scale_px(2),
+                       pfs, rl.Color(140, 200, 255, 220))
+
         # ── top-left: character info ────────────────────────────────────
         ci_x = PAD
         ci_y = PAD
@@ -685,19 +736,28 @@ class HudRenderMixin:
         lv_x = ci_x + scale_font(36)
         fonts.draw(f'LEVEL {real_level}', lv_x, ci_y + scale_px(28),
                    lv_fs, rl.Color(255, 215, 120, 255))
+        _tip(rl.Rectangle(float(ci_x), float(ci_y),
+                          float(scale_px(110)), float(scale_px(56))), 'char')
+
+        # ── party panel: teammates below our own plate (owner request
+        # 2026-12-17); the unspent-points hint and buffs stack beneath it
+        col_y = ci_y + scale_px(58)
+        if getattr(self, 'mp', None) is not None and self.mp.started:
+            col_y = self._draw_party_panel(cw, ch, scale_font, scale_px,
+                                           ci_x, col_y)
         unspent = int(getattr(self.char, 'available_points', 0))
         if unspent > 0:
             pts_msg = f'+{unspent} charpoint{"s" if unspent != 1 else ""} available - press C'
             pts_fs = scale_font(17)
-            fonts.draw(pts_msg, ci_x, ci_y + scale_px(58), pts_fs,
+            fonts.draw(pts_msg, ci_x, col_y, pts_fs,
                        rl.Color(120, 220, 120, 255))
+            col_y += scale_px(26)
         # the XP bar itself now lives under the action bar (ARPG placement,
         # see the bottom block).
-        _tip(rl.Rectangle(float(ci_x), float(ci_y),
-                          float(scale_px(110)), float(scale_px(56))), 'char')
 
-        # ── buff / debuff indicators (top-left below character info) ───
-        buff_y = ci_y + scale_px(96)
+        # ── buff / debuff indicators (top-left, stacked below the party
+        # panel via col_y) ──
+        buff_y = col_y + scale_px(6)
         buff_fs = scale_font(14)
         buff_gap = scale_px(2)
         # Timed E-gem buffs - Lifesteal / Fire Aura (snapshotted at cast)
@@ -750,7 +810,7 @@ class HudRenderMixin:
                        rl.Color(255, 180, 60, if_alpha))
 
         # Death notice (issue #48): the end screen is gone - the XP loss is
-        # announced here in the hub, with the delve banked for re-entry
+        # announced here in the hub, with the anima banked for re-entry
         death_notice = getattr(self, '_death_notice', None)
         if death_notice:
             dn_alpha = int(min(255, death_notice['timer'] * 85))
@@ -765,7 +825,7 @@ class HudRenderMixin:
                        rl.Color(200, 60, 60, dn_alpha))
             fonts.draw(dn_msg, int(dn_x), int(ch // 2 - 46), dn_fs,
                        rl.Color(220, 70, 60, dn_alpha))
-            sub = 'Your delve remains as it stood - re-enter to resume'
+            sub = 'Your anima remains as it stood - re-enter to resume'
             sub_fs = scale_font(14)
             sub_tw = fonts.measure(sub, sub_fs)
             fonts.draw(sub, cw // 2 - sub_tw // 2, int(ch // 2 - 46 + dn_fs + 6),

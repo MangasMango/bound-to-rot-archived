@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Per-tick, per-consumer input edges for the 30 Hz fixed timestep.
 
@@ -41,16 +30,26 @@ _mouse_prev: dict[tuple[object, int], bool] = {}
 _mouse_release_prev: dict[tuple[object, int], bool] = {}
 _focus_was = True
 
-# Physical keys whose printed glyph can be a Latin letter on some layout.
-# A-Z covers QWERTY/AZERTY/Colemak; punctuation covers Dvorak (W is comma).
-_LAYOUT_SCAN_KEYS = (
-    *range(rl.KEY_A, rl.KEY_Z + 1),
-    rl.KEY_APOSTROPHE, rl.KEY_COMMA, rl.KEY_MINUS, rl.KEY_PERIOD,
-    rl.KEY_SLASH, rl.KEY_SEMICOLON, rl.KEY_EQUAL,
-    rl.KEY_LEFT_BRACKET, rl.KEY_RIGHT_BRACKET, rl.KEY_BACKSLASH,
-    rl.KEY_GRAVE,
-    *range(rl.KEY_ZERO, rl.KEY_NINE + 1),
-)
+# ── keyboard-layout handling ─────────────────────────────────────────
+# Raylib constants are named after US QWERTY positions, so KEY_Q is
+# "the key that sits where Q sits on an English board". Players on other
+# Latin layouts (AZERTY, Dvorak, Colemak, ...) type a different letter
+# at that position, and hotkeys must follow the letter, not the board
+# position. We ask GLFW for the printed glyph of every candidate key and
+# build a typed-letter -> physical-key table (cached: GLFW names only
+# change when the process regains a keyboard after a layout switch, and
+# a focus-regain invalidates the cache).
+
+_CANDIDATE_KEYS = frozenset(
+    list(range(rl.KEY_A, rl.KEY_Z + 1))
+    + list(range(rl.KEY_ZERO, rl.KEY_NINE + 1))
+    + [rl.KEY_APOSTROPHE, rl.KEY_COMMA, rl.KEY_MINUS, rl.KEY_PERIOD,
+       rl.KEY_SLASH, rl.KEY_SEMICOLON, rl.KEY_EQUAL,
+       rl.KEY_LEFT_BRACKET, rl.KEY_RIGHT_BRACKET, rl.KEY_BACKSLASH,
+       rl.KEY_GRAVE])
+
+_layout_table: dict[str, int] = {}   # typed letter -> physical key
+_layout_valid = False                # the table matches the current focus
 
 
 def _focus_lost_or_resync() -> bool:
@@ -59,7 +58,7 @@ def _focus_lost_or_resync() -> bool:
     On focus loss, discard stale state.  On focus regain, seed every previously
     tracked key/button with its current state before the caller samples one.
     """
-    global _focus_was
+    global _focus_was, _layout_valid
 
     focused = rl.is_window_focused()
     if not focused:
@@ -80,40 +79,54 @@ def _focus_lost_or_resync() -> bool:
             _mouse_prev[(consumer, button)] = rl.is_mouse_button_down(button)
         for (consumer, button), _ in tuple(_mouse_release_prev.items()):
             _mouse_release_prev[(consumer, button)] = rl.is_mouse_button_down(button)
+        # the OS layout may have been switched while we were unfocused
+        _layout_valid = False
     _focus_was = True
     return False
 
 
-def _key_label(key: int) -> str:
-    """Unshifted glyph of ``key`` on the active OS layout, or ''."""
+def _glyph_of(key: int) -> str:
+    """Lowercase printed glyph of ``key`` on the active layout, '' when
+    GLFW has none (or the query fails)."""
     try:
         name = rl.glfw_get_key_name(key, 0)
     except Exception:
         return ''
-    if not name:
-        return ''
-    return str(name).lower()
+    return str(name).lower() if name else ''
 
 
-def layout_key(key: int) -> int:
-    """Physical key that types ``key``'s US letter on the active layout.
+def _refresh_layout_table() -> None:
+    """Rebuild the typed-letter -> physical-key table from GLFW."""
+    global _layout_table, _layout_valid
+    table: dict[str, int] = {}
+    for key in _CANDIDATE_KEYS:
+        glyph = _glyph_of(key)
+        if glyph and glyph not in table:
+            table.setdefault(glyph, key)
+        elif glyph:
+            # first key wins for a duplicate glyph - keep the lowest
+            # physical key so the mapping is stable across rebuilds
+            if key < table[glyph]:
+                table[glyph] = key
+    _layout_table = table
+    _layout_valid = True
 
-    Raylib names keys after US QWERTY positions, so ``KEY_Q`` is the key
-    where Q sits on an English keyboard. Skill hotkeys are the letters
-    Q/W/E/R/T: the key that types that letter must cast the skill on
-    AZERTY, Dvorak, Colemak and any other Latin layout, without the player
-    switching the OS language to English. A layout with no such Latin
-    letter (Cyrillic, Greek, Arabic, ...) keeps the US position, which is
-    the Latin legend those keyboards still print.
+
+def letter_key(wanted: int) -> int:
+    """Physical key that TYPES ``wanted``'s letter on the active layout.
+
+    ``wanted`` is a US-QWERTY-position constant (KEY_Q..KEY_Z are ASCII,
+    so chr() gives the letter). Returns ``wanted`` itself when the layout
+    types no such Latin letter (Cyrillic, Greek, ... keep the US position
+    - it is the legend those boards still print) or when GLFW cannot name
+    keys. Cached; the cache resets on window focus changes (a layout
+    switch requires refocusing the app to take effect on the keyboard).
     """
-    # KEY_A..KEY_Z are the ASCII codes, so chr(KEY_Q) == 'Q'.
-    if key < rl.KEY_A or key > rl.KEY_Z:
-        return key
-    want = chr(key).lower()
-    for candidate in _LAYOUT_SCAN_KEYS:
-        if _key_label(candidate) == want:
-            return candidate
-    return key
+    if wanted < rl.KEY_A or wanted > rl.KEY_Z:
+        return wanted
+    if not _layout_valid:
+        _refresh_layout_table()
+    return _layout_table.get(chr(wanted).lower(), wanted)
 
 
 def key_pressed(consumer: object, key: int) -> bool:

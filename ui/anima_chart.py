@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """
 Anima Chart screen - PoE 'Subterranean Chart'-style
@@ -314,7 +303,7 @@ class AnimaChartScreen:
                 continue
             rl.draw_rectangle(self._ox, int(y1), vw, int(y2 - y1),
                               rl.Color(col[0], col[1], col[2], 60))
-        # Delve city bands (owner ruling 2026-12-04): a gilded overlay +
+        # Anima city bands (owner ruling 2026-12-04): a gilded overlay +
         # band label at the city breakpoints (>=50/90/130, then periodic)
         for zone_start in range(1, max_depth + 1, anima_gen.ZONE_PERIOD):
             tier = anima_gen.city_tier_at_depth(zone_start)
@@ -336,7 +325,7 @@ class AnimaChartScreen:
                        rl.Color(255, 215, 120, 200))
 
     def _edge_points(self, parent, child, graph, vw, vh):
-        """Screen points for an edge, following the Delve bend waypoint
+        """Screen points for an edge, following the Anima bend waypoint
         (parent -> parent column on the child row -> child) when the edge
         has one; straight node-to-node otherwise."""
         wp = (graph.get('edge_paths') or {}).get(
@@ -383,7 +372,7 @@ class AnimaChartScreen:
         route = [nid for nid in self.chart.get('route', []) if nid in graph['nodes']]
         if len(route) < 2:
             return
-        # follow the Delve bends: consecutive route pairs reuse their edge
+        # follow the Anima bends: consecutive route pairs reuse their edge
         # waypoint when the pair is a graph edge
         segs = []
         for i in range(len(route) - 1):
@@ -534,7 +523,7 @@ class AnimaChartScreen:
                            anima_gen.ZONE_PERIOD):
             ty = gy + int(gauge_h * (1.0 - depth / max(1, max_depth)))
             rl.draw_rectangle(gx - 4, ty, 6, 2, rl.Color(255, 255, 255, 160))
-        # Delve city bands (owner ruling 2026-12-04): gold ticks at the
+        # Anima city bands (owner ruling 2026-12-04): gold ticks at the
         # city breakpoints
         for depth in range(1, max_depth + 1):
             if anima_gen.city_band_starts(depth) == depth:

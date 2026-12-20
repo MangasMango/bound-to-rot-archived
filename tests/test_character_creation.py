@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Creation baseline and UI flow tests (issue #103, updated for #31)."""
 
@@ -202,3 +191,56 @@ class CharCursorSyncTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MenuTransitionInputGuardTests(unittest.TestCase):
+    """Issue #114: MP flows use BUTTONS, never Enter (owner ruling). The
+    room-code screen only commits through _mp_join_button; Enter typed
+    anywhere in MP must never change menu state or launch a solo game."""
+
+    def _menu(self):
+        from unittest import mock
+        from ui.menus import MenuSystem, _KeyEdge
+        menu = MenuSystem.__new__(MenuSystem)
+        menu._guard = 0
+        menu.state = 'mp_join_code'
+        menu._last_state = 'mp_join_code'
+        menu._fade_timer = 0.0
+        menu.char_name_input = mock.Mock()
+        menu._sync_char_cursor = lambda: None
+        menu._mp_code_input = mock.Mock()
+        menu._mp_code_input.buf = 'ABCD'
+        menu._mp_code_input.update = lambda: 'ABCD'
+        menu._mp_room_code = ''
+        menu.game = None
+        for n in ('_ck_enter', '_ck_esc', '_ck_left', '_ck_right',
+                  '_ck_tab', '_ck_cheats'):
+            setattr(menu, n, _KeyEdge())
+        return menu
+
+    def test_enter_does_not_commit_a_room_or_launch(self):
+        import pyray as rl
+        from unittest import mock
+        menu = self._menu()
+        with mock.patch.object(rl, 'is_key_down',
+                               lambda k: k == rl.KEY_ENTER), \
+             mock.patch.object(rl, 'is_key_pressed',
+                               lambda k: k == rl.KEY_ENTER):
+            for _ in range(5):
+                menu.update(0.016)
+        self.assertEqual(menu.state, 'mp_join_code')
+        self.assertEqual(menu._mp_room_code, '')
+
+    def test_button_commits_the_room_without_enter(self):
+        from unittest import mock
+        menu = self._menu()
+        fake_game = mock.Mock()
+        menu.game = fake_game
+        with mock.patch('ui.menus._btn', return_value=True):
+            menu._mp_join_button(1280, 720, mock.Mock())
+        self.assertEqual(menu._mp_room_code, 'ABCD')
+        self.assertEqual(fake_game._mp_launch_context, 'guest')
+        fake_game._mp_join_net.assert_called_once_with('ABCD')
+        # the join is validated on THIS screen: the relay must confirm
+        # (poll_lobby -> 'joined') before character select (audit P1-1)
+        self.assertEqual(menu.state, 'mp_join_code')

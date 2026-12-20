@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Headless smoke tests for render paths that consume Character attributes."""
 
@@ -187,9 +176,10 @@ def test_t_flask_system_still_exists():
     input_src = _Path('core/input.py').read_text(encoding='utf-8')
     # issue #14: the flask key is rebindable - the site goes through the
     # registry (the default key lives in systems/keybinds.ACTIONS), and
-    # issue #21: _action_key maps a default by layout, not a rebind
-    assert "_action_key('flask')" in input_src and '_use_flask' in input_src
-    assert 'keybinds.key(action_id)' in input_src
+    # issue #21: _sample_key translates a stock binding by layout, a
+    # player rebind is used as chosen
+    assert "_sample_key('flask')" in input_src and '_use_flask' in input_src
+    assert 'inp.letter_key(bound)' in input_src
     flow_src = _Path('core/anima_flow.py').read_text(encoding='utf-8')
     assert '_flask_cd' in flow_src and '_refill_flasks()' in flow_src
 

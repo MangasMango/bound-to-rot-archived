@@ -1,3 +1,7 @@
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
+
 #!/usr/bin/env python3
 # Copyright (C) 2026 MangasMango
 #

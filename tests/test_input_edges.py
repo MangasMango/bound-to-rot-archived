@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Per-tick input edge latches (systems/input.py) - regression guards.
 
@@ -148,105 +137,118 @@ class MouseEdgeTests(unittest.TestCase):
             self.assertFalse(tick_input.mouse_pressed('chart', MOUSE_L))
 
 
-class LayoutKeyTests(unittest.TestCase):
-    """Skill letters follow the active keyboard layout (issue #21)."""
+class TypedLetterKeyTests(unittest.TestCase):
+    """Hotkeys follow the LETTER the player types, not the US board
+    position: on AZERTY the key that prints q casts the Q skill."""
 
-    def _names(self, names):
+    def setUp(self):
+        # my implementation caches the letter table - every test starts
+        # from a cold cache with its own GLFW name fixture
+        patch.object(rl, 'is_window_focused', return_value=True).start()
+        cold = patch.object(tick_input, '_layout_valid', False)
+        cold.start()
+        self.addCleanup(patch.stopall)
+
+    def _keyboard(self, glyphs):
+        """GLFW name fixture: physical key constant -> printed glyph."""
         return patch.object(rl, 'glfw_get_key_name',
-                            lambda key, scancode: names.get(key, ''))
+                            lambda key, sc: glyphs.get(key, ''))
 
-    def test_us_layout_keeps_qwert(self):
-        names = {rl.KEY_Q: 'q', rl.KEY_W: 'w', rl.KEY_E: 'e',
-                 rl.KEY_R: 'r', rl.KEY_T: 't', rl.KEY_A: 'a'}
-        with self._names(names):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_Q)
-            self.assertEqual(tick_input.layout_key(rl.KEY_W), rl.KEY_W)
-            self.assertEqual(tick_input.layout_key(rl.KEY_T), rl.KEY_T)
+    def test_us_board_maps_every_skill_letter_to_itself(self):
+        glyphs = {rl.KEY_Q: 'q', rl.KEY_W: 'w', rl.KEY_E: 'e',
+                  rl.KEY_R: 'r', rl.KEY_T: 't'}
+        with self._keyboard(glyphs):
+            for key in (rl.KEY_Q, rl.KEY_W, rl.KEY_E, rl.KEY_R, rl.KEY_T):
+                self.assertEqual(tick_input.letter_key(key), key)
 
-    def test_uppercase_names_match(self):
-        """Windows reports unshifted letters in uppercase."""
-        names = {rl.KEY_A: 'Q', rl.KEY_Q: 'A', rl.KEY_Z: 'W', rl.KEY_W: 'Z'}
-        with self._names(names):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_A)
-            self.assertEqual(tick_input.layout_key(rl.KEY_W), rl.KEY_Z)
+    def test_windows_reports_capitals_and_they_still_match(self):
+        with self._keyboard({rl.KEY_A: 'Q', rl.KEY_Q: 'A'}):
+            self.assertEqual(tick_input.letter_key(rl.KEY_Q), rl.KEY_A)
 
-    def test_azerty_q_and_w_follow_printed_letters(self):
-        names = {
-            rl.KEY_A: 'q', rl.KEY_Z: 'w', rl.KEY_Q: 'a', rl.KEY_W: 'z',
-            rl.KEY_E: 'e', rl.KEY_R: 'r', rl.KEY_T: 't',
-        }
-        with self._names(names):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_A)
-            self.assertEqual(tick_input.layout_key(rl.KEY_W), rl.KEY_Z)
-            self.assertEqual(tick_input.layout_key(rl.KEY_E), rl.KEY_E)
-            self.assertEqual(tick_input.layout_key(rl.KEY_R), rl.KEY_R)
-            self.assertEqual(tick_input.layout_key(rl.KEY_T), rl.KEY_T)
+    def test_azerty_letters_travel(self):
+        # AZERTY: A prints q, Z prints w, Q prints a, W prints z
+        with self._keyboard({rl.KEY_A: 'q', rl.KEY_Z: 'w', rl.KEY_Q: 'a',
+                             rl.KEY_W: 'z', rl.KEY_E: 'e'}):
+            self.assertEqual(tick_input.letter_key(rl.KEY_Q), rl.KEY_A)
+            self.assertEqual(tick_input.letter_key(rl.KEY_W), rl.KEY_Z)
+            self.assertEqual(tick_input.letter_key(rl.KEY_A), rl.KEY_Q)
+            self.assertEqual(tick_input.letter_key(rl.KEY_Z), rl.KEY_W)
+            self.assertEqual(tick_input.letter_key(rl.KEY_E), rl.KEY_E)
 
-    def test_dvorak_w_is_the_comma_key(self):
-        names = {rl.KEY_X: 'q', rl.KEY_COMMA: 'w', rl.KEY_Q: "'", rl.KEY_W: ','}
-        with self._names(names):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_X)
-            self.assertEqual(tick_input.layout_key(rl.KEY_W), rl.KEY_COMMA)
+    def test_dvorak_w_lives_on_the_comma(self):
+        with self._keyboard({rl.KEY_X: 'q', rl.KEY_COMMA: 'w'}):
+            self.assertEqual(tick_input.letter_key(rl.KEY_Q), rl.KEY_X)
+            self.assertEqual(tick_input.letter_key(rl.KEY_W), rl.KEY_COMMA)
 
-    def test_non_latin_layout_keeps_us_position(self):
-        names = {rl.KEY_Q: 'й', rl.KEY_W: 'ц', rl.KEY_E: 'у',
-                 rl.KEY_R: 'к', rl.KEY_T: 'е'}
-        with self._names(names):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_Q)
-            self.assertEqual(tick_input.layout_key(rl.KEY_W), rl.KEY_W)
-            self.assertEqual(tick_input.layout_key(rl.KEY_E), rl.KEY_E)
+    def test_script_layouts_keep_the_us_position(self):
+        # a Cyrillic board types no Latin letter - the printed US legend
+        # is the only sensible target
+        with self._keyboard({rl.KEY_Q: 'й', rl.KEY_W: 'ц', rl.KEY_E: 'у'}):
+            self.assertEqual(tick_input.letter_key(rl.KEY_Q), rl.KEY_Q)
+            self.assertEqual(tick_input.letter_key(rl.KEY_W), rl.KEY_W)
+            self.assertEqual(tick_input.letter_key(rl.KEY_E), rl.KEY_E)
 
-    def test_missing_key_names_keep_us_position(self):
-        with self._names({}):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_Q)
+    def test_nameless_keys_fall_back_to_the_us_position(self):
+        with self._keyboard({}):
+            self.assertEqual(tick_input.letter_key(rl.KEY_T), rl.KEY_T)
 
-    def test_non_letters_are_unchanged(self):
-        with patch.object(rl, 'glfw_get_key_name', lambda key, scancode: 'q'):
-            self.assertEqual(tick_input.layout_key(rl.KEY_ESCAPE), rl.KEY_ESCAPE)
-            self.assertEqual(tick_input.layout_key(rl.KEY_ENTER), rl.KEY_ENTER)
+    def test_non_letter_keys_never_move(self):
+        with self._keyboard({rl.KEY_ESCAPE: 'q'}):
+            self.assertEqual(tick_input.letter_key(rl.KEY_ESCAPE), rl.KEY_ESCAPE)
+            self.assertEqual(tick_input.letter_key(rl.KEY_ENTER), rl.KEY_ENTER)
 
-    def test_key_name_failure_keeps_us_position(self):
-        def boom(key, scancode):
-            raise RuntimeError('glfw')
-        with patch.object(rl, 'glfw_get_key_name', boom):
-            self.assertEqual(tick_input.layout_key(rl.KEY_Q), rl.KEY_Q)
+    def test_glfw_failure_falls_back_to_the_us_position(self):
+        def broken(key, sc):
+            raise RuntimeError('glfw exploded')
+        with patch.object(rl, 'glfw_get_key_name', broken):
+            self.assertEqual(tick_input.letter_key(rl.KEY_Q), rl.KEY_Q)
 
-    def test_pressing_the_layout_letter_raises_the_skill_edge(self):
-        """The Q skill edge is the key that types q, not the US Q position."""
+
+class SkillHotkeyIntegrationTests(unittest.TestCase):
+    """The edge latch fires for the key that TYPES the letter."""
+
+    def setUp(self):
+        patch.object(rl, 'is_window_focused', return_value=True).start()
+        patch.object(tick_input, '_layout_valid', False).start()
         tick_input._key_prev.clear()
-        tick_input._focus_was = True
-        names = {rl.KEY_A: 'q', rl.KEY_Q: 'a'}
-        with patch.object(rl, 'is_window_focused', return_value=True), \
-                self._names(names), down(rl.KEY_A, True):
-            q_key = tick_input.layout_key(rl.KEY_Q)
-            self.assertEqual(q_key, rl.KEY_A)
-            self.assertTrue(tick_input.key_pressed('gem.q', q_key))
-            self.assertFalse(tick_input.key_pressed('gem.q', q_key))
+        self.addCleanup(patch.stopall)
+
+    def test_azerty_a_key_casts_the_q_skill(self):
+        glyphs = {rl.KEY_A: 'q', rl.KEY_Q: 'a'}
+        with patch.object(rl, 'glfw_get_key_name',
+                          lambda key, sc: glyphs.get(key, '')), \
+                patch.object(rl, 'is_key_down',
+                             lambda k: k == rl.KEY_A):
+            azerty_a = tick_input.letter_key(rl.KEY_Q)
+            self.assertTrue(tick_input.key_pressed('gem.q', azerty_a))
+            # one edge per press, like every other latch
+            self.assertFalse(tick_input.key_pressed('gem.q', azerty_a))
 
 
-if __name__ == '__main__':
-    unittest.main(verbosity=2)
-
-
-class ActionKeyTests(unittest.TestCase):
-    """Issue #21 with issue #14's rebinding: defaults follow the layout,
-    an explicit rebind is used exactly as the player chose it."""
+class ActionSampleKeyTests(unittest.TestCase):
+    """Stock bindings translate to the layout; player rebinds do not."""
 
     def setUp(self):
         import core.game  # noqa: F401 - breaks the game/input import cycle
         from core import input as core_input
-        from systems import keybinds
         self.core_input = core_input
-        self.keybinds = keybinds
 
-    def test_default_follows_the_layout(self):
-        with patch.object(self.keybinds, 'key', lambda _a: rl.KEY_Q), \
-                patch.object(self.keybinds, 'DEFAULTS', {'gem_1': rl.KEY_Q}), \
-                patch.object(self.core_input.inp, 'layout_key', lambda k: k + 1000):
-            self.assertEqual(self.core_input._action_key('gem_1'), rl.KEY_Q + 1000)
+    def test_stock_binding_follows_the_layout(self):
+        with patch.object(self.core_input.keybinds, 'key', lambda _a: rl.KEY_Q), \
+                patch.object(self.core_input.keybinds, 'DEFAULTS',
+                             {'gem_1': rl.KEY_Q}), \
+                patch.object(self.core_input.inp, 'letter_key',
+                             lambda key: rl.KEY_A):
+            self.assertEqual(self.core_input._sample_key('gem_1'), rl.KEY_A)
 
-    def test_explicit_rebind_is_used_as_bound(self):
-        with patch.object(self.keybinds, 'key', lambda _a: rl.KEY_K), \
-                patch.object(self.keybinds, 'DEFAULTS', {'gem_1': rl.KEY_Q}), \
-                patch.object(self.core_input.inp, 'layout_key', lambda k: k + 1000):
-            self.assertEqual(self.core_input._action_key('gem_1'), rl.KEY_K)
+    def test_player_rebind_stays_exactly_as_chosen(self):
+        with patch.object(self.core_input.keybinds, 'key', lambda _a: rl.KEY_B), \
+                patch.object(self.core_input.keybinds, 'DEFAULTS',
+                             {'gem_1': rl.KEY_Q}), \
+                patch.object(self.core_input.inp, 'letter_key',
+                             lambda key: rl.KEY_A):
+            self.assertEqual(self.core_input._sample_key('gem_1'), rl.KEY_B)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

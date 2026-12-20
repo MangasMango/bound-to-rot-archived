@@ -1,17 +1,6 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Rebindable keybindings (issue #14).
 
@@ -43,7 +32,7 @@ KEYBINDS_PATH  = os.path.join(_SAVE_DIR, 'keybinds.json')
 
 # ── action registry ───────────────────────────────────────────────────
 # (action_id, label, default_key, group). 'gameplay' actions fire during a
-# delve; 'interface' actions toggle screens/tools. Membership is data -
+# anima; 'interface' actions toggle screens/tools. Membership is data -
 # the Controls tab renders straight from this table.
 
 ACTIONS = (
@@ -219,7 +208,7 @@ def key_name_compact(key_constant: int) -> str:
 # Layout-friendly alternates for the chat console (issue #13 follow-up):
 # they open the console ONLY while the chat action still sits on its
 # untouched default - an explicit rebind silences them (same contract as
-# the _action_key layout mapping in core/input.py).
+# the _sample_key layout mapping in core/input.py).
 CHAT_ALTERNATE_KEYS = (rl.KEY_Y, rl.KEY_GRAVE)
 
 

@@ -1,22 +1,11 @@
-# Copyright (C) 2026 MangasMango
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+# Copyright (C) 2026 MangasMango (Stamatis Valis).
+# All rights reserved. Proprietary and confidential — see LICENSE.
+# Unauthorized copying, distribution or use is strictly prohibited.
 
 """Death flow under issues #31 + #48: the character survives, a PoE-style
 XP penalty is applied, and death goes STRAIGHT TO THE HUB with the anima
 BANKED, not wiped - enemies, ground loot and node state survive so the
-delve resumes exactly where it stood. Supersedes the permadeath era and
+anima resumes exactly where it stood. Supersedes the permadeath era and
 the old death screen."""
 
 import unittest
@@ -84,7 +73,7 @@ class DeathReworkTests(unittest.TestCase):
                          xp.xp_for_level(5) - int(round(xp.xp_for_level(5) * 0.10)))
         # Roster persisted (the surviving character must be saved)
         self.assertTrue(char_mgr_saved)
-        # Straight to the hub with the banked delve - no death screen,
+        # Straight to the hub with the banked anima - no death screen,
         # no end-screen results dict (issue #48)
         self.assertEqual(game.state, STATE_HUB)
         self.assertIsNone(game._raid_results)
@@ -97,7 +86,7 @@ class DeathReworkTests(unittest.TestCase):
 
     def test_death_refills_pools_and_reloads_the_revolver(self):
         """Owner ruling (issue #48 follow-up): death is a full refill point -
-        the player must not stand in the hub (or resume the delve) at 0 HP
+        the player must not stand in the hub (or resume the anima) at 0 HP
         with an empty cylinder, or the resume insta-dies straight back."""
         char = prog.Character('d5', 'Wounded', 'knight')
         game = _game_stub(char)
@@ -111,7 +100,7 @@ class DeathReworkTests(unittest.TestCase):
 
     def test_anima_is_banked_but_character_saved(self):
         """Owner ruling (issue #48): the anima SURVIVES death - enemies,
-        ground loot and node state persist so re-entry resumes the delve
+        ground loot and node state persist so re-entry resumes the anima
         where it stood. The snapshot is BANKED via save_anima_data, never
         cleared."""
         char = prog.Character('d2', 'FallenLater', 'knight')
@@ -121,8 +110,8 @@ class DeathReworkTests(unittest.TestCase):
             game._exit_anima = Game._exit_anima.__get__(game)   # real path
             game._enter_hub = mock.Mock()                       # hub needs a world
             game._on_death()
-        clear.assert_not_called()          # the delve is NOT wiped
-        save_anim.assert_called_once()     # the delve snapshot is banked
+        clear.assert_not_called()          # the anima is NOT wiped
+        save_anim.assert_called_once()     # the anima snapshot is banked
         self.assertIsNone(game._anima)     # live state handed back to the hub
         self.assertIsNotNone(game._saved_anima)   # banked for re-entry
         game._enter_hub.assert_called_once()
